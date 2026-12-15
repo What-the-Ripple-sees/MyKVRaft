@@ -31,7 +31,7 @@ bool Timer::Comparator::operator()(const Timer::ptr &lhs, const Timer::ptr &rhs)
 }
 
 Timer::Timer(uint64_t ms, std::function<void()> cb, bool recuring)
-    : recurring_(recuring), ms_(ms), cb_(cb), manager_(manager) {
+    : recurring_(recuring), ms_(ms), cb_(cb) {
   next_ = GetElapsedMS() + ms_;
 }
 Timer::Timer(uint64_t next) : next_(next) {}
