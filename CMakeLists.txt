@@ -21,4 +21,4 @@ link_directories(${PROJECT_SOURCE_DIR}/lib)
 # src包含了所有的相关代码
 add_subdirectory(src)
 # example包含了使用的示例代码,TODO：待启用
-#add_subdirectory(example)
+add_subdirectory(example)
