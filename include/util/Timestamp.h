@@ -1,6 +1,6 @@
 #pragma once
 
-//#include <iostream>
+#include <cstdint>
 #include <string>
 namespace MyKVRaft
 {
@@ -10,6 +10,7 @@ namespace MyKVRaft
         Timestamp();
         explicit Timestamp(int64_t microSecondSinceEpoch);
         static Timestamp now();
+        int64_t microSecondsSinceEpoch() const { return microSecondSinceEpoch_; }
         std::string toString() const;
 
     private:

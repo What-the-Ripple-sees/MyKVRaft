@@ -1,5 +1,5 @@
 # 设置cmake的最低版本和项目名称
-cmake_minimum_required(VERSION 3.0)
+cmake_minimum_required(VERSION 3.10)
 project(MyKVRaft)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -22,3 +22,8 @@ link_directories(${PROJECT_SOURCE_DIR}/lib)
 add_subdirectory(src)
 # example包含了使用的示例代码,TODO：待启用
 add_subdirectory(example)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()

@@ -1,5 +1,6 @@
 #pragma once
 #include "util/NonCopyable.h"
+#include "util/MyTimer.h"
 #include "util/Timestamp.h"
 #include "util/CurrentThread.h"
 #include <functional>
@@ -28,6 +29,12 @@ namespace MyKVRaft
         void quit();
 
         Timestamp pollReturnTime() const { return pollReturnTime_; }
+
+        // 可跨线程注册，回调在当前 EventLoop 线程执行。相对时间单位为毫秒。
+        Timer::ptr runAt(Timestamp time, Functor cb);
+        Timer::ptr runAfter(uint64_t delayMs, Functor cb);
+        Timer::ptr runEvery(uint64_t intervalMs, Functor cb);
+        bool cancel(const Timer::ptr &timer);
 
         // 在当前Loop线程执行cb
         // TODO:使用权限太大，是否在同一个线程调用分开
@@ -58,6 +65,7 @@ namespace MyKVRaft
 
         int wakeupFd_; // 当mainLoop获取一个新用户连接建立的Channel，选择一个subLoop，通过该wakeupFd_唤醒subLoop处理新连接加入
         std::unique_ptr<Channel> wakeupChannel_;
+        TimerManager timerManager_;
 
         ChannelList activeChannels_;
         Channel *currentActiveChannel_;

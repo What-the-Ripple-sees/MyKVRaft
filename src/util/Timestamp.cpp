@@ -1,5 +1,6 @@
 #include "util/Timestamp.h"
-#include <time.h>
+#include <chrono>
+#include <ctime>
 namespace MyKVRaft
 {
     Timestamp::Timestamp() : microSecondSinceEpoch_(0) {}
@@ -8,20 +9,17 @@ namespace MyKVRaft
 
     Timestamp Timestamp::now()
     {
-        return Timestamp(time(nullptr));
+        using namespace std::chrono;
+        return Timestamp(duration_cast<microseconds>(system_clock::now().time_since_epoch()).count());
     }
 
     std::string Timestamp::toString() const
     {
         char buf[28] = {0};
-        tm *tm_time = localtime(&microSecondSinceEpoch_);
-        snprintf(buf, 128, "%4d/%02d/%02d %02d:%02d:%02d",
-                 tm_time->tm_year + 1990,
-                 tm_time->tm_mon + 1,
-                 tm_time->tm_mday,
-                 tm_time->tm_hour,
-                 tm_time->tm_min,
-                 tm_time->tm_sec);
+        const time_t seconds = microSecondSinceEpoch_ / 1000000;
+        tm local{};
+        if (localtime_r(&seconds, &local))
+            strftime(buf, sizeof(buf), "%Y/%m/%d %H:%M:%S", &local);
         return buf;
     }
 }
