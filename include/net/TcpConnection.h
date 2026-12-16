@@ -53,6 +53,7 @@ namespace MyKVRaft
         void send(const std::string &buf); // 发送数据
 
         void shutdown(); // 关闭连接写端
+        void forceClose(); // 立即停止读写，丢弃未发送的数据
     private:
         enum StateE // TODO：去掉kDisconnecting
         {

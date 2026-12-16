@@ -48,184 +48,185 @@ TcpConnection::~TcpConnection()
 
 void TcpConnection::send(const std::string &buf)
 {
-    if (state_ == kConnected)
+    if (!connected() || buf.empty())
+        return;
+    if (loop_->isInLoopThread())
+        sendInLoop(buf.data(), buf.size());
+    else
     {
-        if (loop_->isInLoopThread())
-        {
-            sendInLoop(buf.c_str(), buf.size());
-        }
-        else
-        {
-            loop_->runInLoop(std::bind(&TcpConnection::sendInLoop, this, buf.c_str(), buf.size()));
-        }
+        // 调用方返回后，连接和消息都必须存活到所属线程执行任务。
+        loop_->queueInLoop([self = shared_from_this(), buf] {
+            self->sendInLoop(buf.data(), buf.size());
+        });
     }
 }
 
-// 发送数据时，应用层发送速度大于内核发送速度，需要将待发送数据暂存于写入缓冲区，并设置水位回调调节应用层发送速度
+// 对端断开时避免 SIGPIPE。临时不可写时由 EPOLLOUT 继续发送。
+static ssize_t sendBytes(int fd, const void *data, size_t len)
+{
+    ssize_t n;
+    do
+    {
+        n = ::send(fd, data, len, MSG_NOSIGNAL);
+    } while (n < 0 && errno == EINTR);
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+        return 0;
+    return n;
+}
+
 void TcpConnection::sendInLoop(const void *data, size_t len)
 {
-    ssize_t nwrite = 0;
-    size_t remaining = len;
-    bool faultError = false;
+    if (!connected())
+        return;
 
-    // 若之前调用过该connection的shutdown，就停止发送
-    if (state_ == kDisconnected)
-    {
-        LOG_ERROR("disconnected,give up write!\n");
-    }
-
-    // channel第一次开始写数据且outputbuffer缓冲区没有待发送数据
+    size_t written = 0;
     if (!channel_->isWriting() && outputBuffer_.readableBytes() == 0)
     {
-        nwrite = ::write(channel_->fd(), data, len);
-        if (nwrite >= 0)
+        ssize_t n = sendBytes(channel_->fd(), data, len);
+        if (n < 0)
         {
-            remaining = len - nwrite;
-            if (remaining == 0 && writeCompleteCallback_)
-            {
+            handleClose();
+            return;
+        }
+        written = static_cast<size_t>(n);
+        if (written == len)
+        {
+            if (writeCompleteCallback_)
                 loop_->queueInLoop(std::bind(writeCompleteCallback_, shared_from_this()));
-            }
-        }
-        else
-        {
-            nwrite = 0;
-            if (errno != EWOULDBLOCK)
-            {
-                LOG_ERROR("TcpConnection::sendInLoop");
-                if (errno == EPIPE || errno == ECONNRESET)
-                {
-                    faultError = true;
-                }
-            }
+            return;
         }
     }
-    if (!faultError && remaining > 0)
-    {
-        // 当前一次write并未将数据全部发送出去，剩余数据需要保存到outputbuffer缓冲区中，并给channel注册epollout事件。
-        // 当poller发现tcp发送缓冲区有空间，会触发epollout事件通知channel，调用Channel::writeCallback_,最终实际调用的是TcpConnection::handleWrite
 
-        size_t oldLen = outputBuffer_.readableBytes(); // outputbuffer中待发送数据长度
-        if (oldLen + remaining >= highWaterMark_ && oldLen < highWaterMark_ && highWaterMarkCallback_)
-        {
-            loop_->queueInLoop(std::bind(highWaterMarkCallback_, shared_from_this(), oldLen + remaining));
-        }
-        outputBuffer_.append((char *)data + nwrite, remaining);
-        if (!channel_->isWriting())
-        {
-            channel_->enableWriting();
-        }
-    }
+    // 保留未发送的数据，监听可写事件，跨过高水位线时通知上层。
+    size_t oldLen = outputBuffer_.readableBytes();
+    size_t remaining = len - written;
+    if (oldLen + remaining >= highWaterMark_ && oldLen < highWaterMark_ && highWaterMarkCallback_)
+        loop_->queueInLoop(std::bind(highWaterMarkCallback_, shared_from_this(), oldLen + remaining));
+    outputBuffer_.append(static_cast<const char *>(data) + written, remaining);
+    if (!channel_->isWriting())
+        channel_->enableWriting();
 }
 
-void TcpConnection::connectEstablished() // 连接建立
+void TcpConnection::connectEstablished()
 {
     setState(kConnected);
     channel_->tie(shared_from_this());
     channel_->enableReading();
-    connectionCallback_(shared_from_this());
+    if (connectionCallback_)
+        connectionCallback_(shared_from_this());
 }
-void TcpConnection::connectDestoryed() // 连接销毁
+
+void TcpConnection::connectDestoryed()
 {
-    if (state_ == kConnected)
+    if (connected() || state_ == kDisconnecting)
     {
         setState(kDisconnected);
         channel_->disableAll();
-        connectionCallback_(shared_from_this());
+        if (connectionCallback_)
+            connectionCallback_(shared_from_this());
     }
     channel_->remove();
 }
 
-void TcpConnection::shutdown() // 关闭连接
+void TcpConnection::shutdown()
 {
-    if (state_ == kConnected)
-    {
-        setState(kDisconnecting);
-        loop_->runInLoop(std::bind(&TcpConnection::shutdownInLoop, this));
-    }
+    if (!connected())
+        return;
+    // 在同一线程内变更状态，保证此前已排队的 send 先执行。
+    loop_->runInLoop([self = shared_from_this()] {
+        if (self->connected())
+        {
+            self->setState(kDisconnecting);
+            self->shutdownInLoop();
+        }
+    });
 }
+
+void TcpConnection::forceClose()
+{
+    if (disconnected())
+        return;
+    loop_->runInLoop([self = shared_from_this()] {
+        if (!self->disconnected())
+        {
+            ::shutdown(self->channel_->fd(), SHUT_RDWR);
+            self->handleClose();
+        }
+    });
+}
+
 void TcpConnection::shutdownInLoop()
 {
     if (!channel_->isWriting())
-    { 
-        // 说明当前outputBuffer_中数据已经全部发送完成
         socket_->shutdownWrite();
-    }
 }
 
 void TcpConnection::handleRead(Timestamp receiveTime)
 {
+    if (disconnected())
+        return;
     int saveErrno = 0;
     ssize_t n = inputBuffer_.readFd(channel_->fd(), &saveErrno);
     if (n > 0)
     {
-        // 已连接用户有可读事件发生，调用用户传入的回调操作onMessage
-        messageCallback_(shared_from_this(), &inputBuffer_, receiveTime);
+        if (messageCallback_)
+            messageCallback_(shared_from_this(), &inputBuffer_, receiveTime);
+        else
+            inputBuffer_.retrieveAll();
     }
     else if (n == 0)
+        handleClose();
+    else if (saveErrno != EAGAIN && saveErrno != EWOULDBLOCK && saveErrno != EINTR)
     {
+        LOG_ERROR("TcpConnection::handleRead errno=%d", saveErrno);
         handleClose();
     }
-    else
-    {
-        errno = saveErrno;
-        LOG_ERROR("TcpConnection::handleread");
-        handleError();
-    }
 }
+
 void TcpConnection::handleWrite()
 {
-    if (channel_->isWriting())
+    if (!channel_->isWriting() || disconnected())
+        return;
+    ssize_t n = sendBytes(channel_->fd(), outputBuffer_.peek(), outputBuffer_.readableBytes());
+    if (n < 0)
     {
-        int saveErrno = 0;
-        ssize_t n = outputBuffer_.writeFd(channel_->fd(), &saveErrno);
-        if (n > 0)
-        {
-            outputBuffer_.retrieve(n);
-            if (outputBuffer_.readableBytes() == 0)
-            {
-                channel_->disableWriting();
-                if (writeCompleteCallback_)
-                {
-                    loop_->queueInLoop(std::bind(writeCompleteCallback_, shared_from_this()));
-                }
-                if (state_ == kDisconnecting)
-                {
-                    shutdownInLoop();
-                }
-            }
-        }
-        else
-        {
-            LOG_ERROR("TcpConnection::handleWrite");
-        }
+        handleClose();
+        return;
     }
-    else
+    outputBuffer_.retrieve(n);
+    if (outputBuffer_.readableBytes() == 0)
     {
-        LOG_ERROR("TcpConnection fd=%d is down,no more writing \n", channel_->fd());
+        channel_->disableWriting();
+        if (writeCompleteCallback_)
+            loop_->queueInLoop(std::bind(writeCompleteCallback_, shared_from_this()));
+        if (state_ == kDisconnecting)
+            shutdownInLoop();
     }
 }
+
 void TcpConnection::handleClose()
 {
+    if (disconnected())
+        return;
     LOG_INFO("TcpConnection::handleClose fd=%d,state=%d\n", channel_->fd(), (int)state_);
     setState(kDisconnected);
     channel_->disableAll();
 
     TcpConnectionPtr connPtr(shared_from_this());
-    connectionCallback_(connPtr); // 执行连接关闭的回调
-    closeCallback_(connPtr);      // 关闭连接的回调
+    if (connectionCallback_)
+        connectionCallback_(connPtr);
+    if (closeCallback_)
+        closeCallback_(connPtr);
 }
+
 void TcpConnection::handleError()
 {
-    int optval;
-    socklen_t optlen = sizeof optval;
+    if (disconnected())
+        return;
     int err = 0;
-    if (::getsockopt(channel_->fd(), SOL_SOCKET, SO_ERROR, &optval, &optlen) < 0)
-    {
+    socklen_t len = sizeof err;
+    if (::getsockopt(channel_->fd(), SOL_SOCKET, SO_ERROR, &err, &len) < 0)
         err = errno;
-    }
-    else
-    {
-        err = optval;
-    }
     LOG_ERROR("TcpConnection::handleError name:%s -SO_ERROR:%d \n", name_.c_str(), err);
+    handleClose();
 }
