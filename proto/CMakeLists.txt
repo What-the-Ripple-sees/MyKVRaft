@@ -1,0 +1,5 @@
+protobuf_generate_cpp(PROTO_SRC PROTO_HDR test_service.proto raft.proto kv.proto)
+add_library(myproto STATIC ${PROTO_SRC} ${PROTO_HDR})
+set_target_properties(myproto PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(myproto PUBLIC ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries(myproto PUBLIC protobuf::libprotobuf)

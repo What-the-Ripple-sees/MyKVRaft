@@ -37,6 +37,7 @@ namespace MyKVRaft
         void setThreadNum(int numThreads); // 设置subloop数量
 
         void start();
+        uint16_t port() const { return acceptor_->port(); }
 
     private:
         void newConnection(int sockfd, const InetAddress &peerAddr);

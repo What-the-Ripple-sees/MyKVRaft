@@ -24,7 +24,7 @@ Acceptor::Acceptor(EventLoop *loop, const InetAddress &listenaddr, bool reuserpo
       listening_(false)
 {
     acceptSocket_.setReuseAddr(true);
-    acceptSocket_.setReusePort(true);
+    acceptSocket_.setReusePort(reuserport);
     acceptSocket_.bindAddress(listenaddr);
     acceptChannel_.setReadCallback(std::bind(&Acceptor::handleRead,this)); 
 }
@@ -63,4 +63,13 @@ void Acceptor::handleRead()
         LOG_ERROR("%s:%s:%d accept err:%d \n", __FILE__, __FUNCTION__, __LINE__, errno);
 
     }
+}
+
+uint16_t Acceptor::port() const
+{
+    sockaddr_in addr{};
+    socklen_t len = sizeof(addr);
+    if (::getsockname(acceptSocket_.fd(), reinterpret_cast<sockaddr *>(&addr), &len) < 0)
+        return 0;
+    return ntohs(addr.sin_port);
 }

@@ -1,0 +1,10 @@
+syntax = "proto3";
+package mykvraft.test;
+
+message AddRequest {
+  sint32 a = 1;
+  sint32 b = 2;
+}
+message AddResponse { sint64 sum = 1; }
+message EchoRequest { bytes data = 1; }
+message EchoResponse { bytes data = 1; }

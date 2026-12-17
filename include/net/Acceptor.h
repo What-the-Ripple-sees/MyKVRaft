@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 
 #include "util/NonCopyable.h"
 #include "net/Socket.h"
@@ -21,6 +22,8 @@ namespace MyKVRaft
 
         bool listenning() const { return listening_; }
         void listen();
+        // 绑定端口 0 时，返回内核分配的实际端口。
+        uint16_t port() const;
 
     private:
         void handleRead();

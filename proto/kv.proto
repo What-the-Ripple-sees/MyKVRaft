@@ -1,0 +1,39 @@
+syntax = "proto3";
+package mykvraft.kv;
+
+enum Result {
+  OK = 0;
+  NOT_FOUND = 1;
+  NOT_LEADER = 2;
+  CONFLICT = 3;
+}
+message GetRequest { bytes key = 1; }
+message WriteRequest {
+  bytes key = 1;
+  bytes value = 2;
+  uint64 client_id = 3;
+  uint64 sequence = 4;
+}
+message Reply {
+  Result result = 1;
+  bytes value = 2;
+}
+message Command {
+  oneof operation {
+    WriteRequest put = 1;
+    WriteRequest append = 2;
+    GetRequest get = 3;
+  }
+}
+message Item {
+  bytes key = 1;
+  bytes value = 2;
+}
+message Applied {
+  Command command = 1;
+  Reply reply = 2;
+}
+message State {
+  repeated Item items = 1;
+  repeated Applied applied = 2;
+}
