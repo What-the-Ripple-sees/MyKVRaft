@@ -77,7 +77,7 @@ void TcpServer::newConnection(int sockfd, const InetAddress &peerAddr)
     InetAddress localAddr(local);
 
     TcpConnectionPtr conn(new TcpConnection(ioLoop, connName, sockfd, localAddr, peerAddr));
-    connections_[connName] = conn;
+    connections_[connName] = conn;//对端宕机重启再连接时如何与旧连接区分TODO
 
     // 设置用户传入的回调：用户-> TcpServer -> TcpConnection -> Channel -> Poller
     conn->setConnectionCallback(connectionCallback_);
